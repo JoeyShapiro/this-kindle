@@ -1,7 +1,5 @@
 package main
 
-// ioctl helpers shared by the framebuffer and touch code.
-
 import (
 	"syscall"
 	"unsafe"
@@ -23,7 +21,6 @@ func ioctlVal(fd uintptr, req uintptr, val uintptr) error {
 	return nil
 }
 
-// Same as the _IOC() macro in <asm-generic/ioctl.h>.
 func ioc(dir, typ, nr, size uintptr) uintptr {
 	return dir<<30 | size<<16 | typ<<8 | nr
 }

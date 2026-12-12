@@ -1,24 +1,5 @@
 package main
 
-// Lays out the "This Kindle" page, modeled on Windows' "This PC":
-//
-//   This Kindle                              [X]
-//   ---------------------------------------------
-//   Devices and drives
-//     User storage
-//     [############..........................]
-//     2.1 GB free of 3.0 GB
-//     Battery
-//     [##############################........]
-//     81%, charging
-//
-//   Device specifications
-//     Firmware      Kindle 5.16.2.1.1 (...)
-//     Processor     Freescale i.MX 6SoloLite ...
-//     ...
-//
-//          Tap X to close, anywhere else to refresh
-
 import (
 	"fmt"
 
@@ -32,7 +13,6 @@ const (
 	white    = 0xFF
 )
 
-// styles are the faces the page uses, sized in points for the panel's DPI.
 type styles struct {
 	title, heading, body, hint font.Face
 }
@@ -48,23 +28,20 @@ func newStyles(t *typeface, dpi float64) *styles {
 
 type rect struct{ x, y, w, h int }
 
-// contains reports whether (x, y) is inside r, grown by slop on every side.
 func (r rect) contains(x, y, slop int) bool {
 	return x >= r.x-slop && x < r.x+r.w+slop && y >= r.y-slop && y < r.y+r.h+slop
 }
 
-// drawPage paints the whole screen and returns where the close button is.
 func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 	fb.fillRect(0, 0, fb.w, fb.h, white)
 
 	lineH := lineHeight(st.body)
 	gap := lineH / 2
 	margin := fb.w / 20
-	left := margin + lineH // indent under section headings
+	left := margin + lineH
 	right := fb.w - margin
 	contentW := right - left
 
-	// Header: title on the left, close button on the right.
 	size := fb.w / 10
 	closeBtn := rect{fb.w - size - size/4, size / 4, size, size}
 	fb.strokeRect(closeBtn.x, closeBtn.y, size, size, 4, black)
@@ -78,7 +55,6 @@ func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 	fb.fillRect(margin, y, right-margin, 2, black)
 	y += lineH
 
-	// Devices and drives: one usage bar per filesystem, plus the battery.
 	fb.drawText(st.heading, margin, y, "Devices and drives", black)
 	y += lineHeight(st.heading) + gap/2
 
@@ -96,7 +72,7 @@ func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 		used := float64(d.Total-d.Free) / float64(d.Total)
 		bar(d.Name, used,
 			fmt.Sprintf("%s free of %s", humanBytes(d.Free), humanBytes(d.Total)),
-			used > 0.9) // Windows turns the bar red here; we go black
+			used > 0.9)
 	}
 	if info.Battery >= 0 {
 		caption := fmt.Sprintf("%d%%", info.Battery)
@@ -107,8 +83,6 @@ func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 	}
 	y += gap
 
-	// Device specifications: two-column table. The value column starts just
-	// past the widest key.
 	fb.drawText(st.heading, margin, y, "Device specifications", black)
 	y += lineHeight(st.heading) + gap/2
 
@@ -124,7 +98,6 @@ func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 		y += lineH
 	}
 
-	// Footer hint, centered at the bottom.
 	hint := "Tap X to close, anywhere else to refresh"
 	hintH := lineHeight(st.hint)
 	fb.drawText(st.hint, (fb.w-textWidth(st.hint, hint))/2, fb.h-margin-hintH, hint, gray)
@@ -132,8 +105,6 @@ func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 	return closeBtn
 }
 
-// drawMeter draws a horizontal usage bar filled to frac (0..1). warn draws
-// the fill solid black instead of dark gray, for "almost full".
 func (fb *framebuffer) drawMeter(x, y, w, h int, frac float64, warn bool) {
 	frac = min(max(frac, 0), 1)
 	fill := byte(darkGray)

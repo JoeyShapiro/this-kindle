@@ -1,9 +1,5 @@
 package main
 
-// Gathers the facts shown on the "This Kindle" page. Everything here reads
-// /proc, /sys, or Kindle-specific files; any value that can't be found is
-// left empty (or -1) and the page shows "Unknown".
-
 import (
 	"bufio"
 	"context"
@@ -20,7 +16,7 @@ import (
 
 type drive struct {
 	Name, Path  string
-	Total, Free uint64 // bytes
+	Total, Free uint64
 }
 
 type sysInfo struct {
@@ -32,12 +28,12 @@ type sysInfo struct {
 	CPU      string
 	Cores    int
 	MaxMHz   int
-	MemTotal uint64 // bytes
+	MemTotal uint64
 	MemAvail uint64
 
 	Drives []drive
 
-	Battery  int // percent, -1 if unknown
+	Battery  int
 	Charging bool
 
 	IP     string
@@ -47,12 +43,11 @@ type sysInfo struct {
 func gatherSysInfo() *sysInfo {
 	s := &sysInfo{Battery: -1}
 
-	// "Kindle 5.16.2.1.1 (4362800051) on Mon ..." on most firmwares.
 	s.Firmware = firstLine("/etc/prettyversion.txt")
 	if s.Firmware == "" {
 		s.Firmware = firstLine("/etc/version.txt")
 	}
-	s.Firmware, _, _ = strings.Cut(s.Firmware, " on ") // drop the build date
+	s.Firmware, _, _ = strings.Cut(s.Firmware, " on ")
 	s.Serial = firstLine("/proc/usid")
 	s.Hostname, _ = os.Hostname()
 	s.Kernel = firstLine("/proc/sys/kernel/osrelease")
@@ -96,11 +91,11 @@ func (s *sysInfo) readCPU() {
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 		switch k {
-		case "processor": // lowercase: one per core
+		case "processor":
 			s.Cores++
-		case "Hardware": // e.g. "Freescale i.MX 6SoloLite based Wand Board"
+		case "Hardware":
 			hardware = v
-		case "model name", "Processor": // e.g. "ARMv7 Processor rev 10 (v7l)"
+		case "model name", "Processor":
 			if model == "" {
 				model = v
 			}
@@ -125,7 +120,7 @@ func (s *sysInfo) readMem() {
 	kb := map[string]uint64{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		// "MemTotal:         513260 kB"
+
 		fields := strings.Fields(sc.Text())
 		if len(fields) >= 2 {
 			n, _ := strconv.ParseUint(fields[1], 10, 64)
@@ -135,7 +130,7 @@ func (s *sysInfo) readMem() {
 	s.MemTotal = kb["MemTotal"] * 1024
 	if v, ok := kb["MemAvailable"]; ok {
 		s.MemAvail = v * 1024
-	} else { // kernels before 3.14 don't report MemAvailable
+	} else {
 		s.MemAvail = (kb["MemFree"] + kb["Buffers"] + kb["Cached"]) * 1024
 	}
 }
@@ -151,7 +146,7 @@ func (s *sysInfo) readDrives() {
 		if err := syscall.Statfs(d.Path, &st); err != nil || st.Blocks == 0 {
 			continue
 		}
-		// Skip paths that are just folders on a filesystem already listed.
+
 		if seen[st.Fsid.X__val] {
 			continue
 		}
@@ -165,7 +160,7 @@ func (s *sysInfo) readDrives() {
 }
 
 func (s *sysInfo) readBattery() {
-	// Newer kernels expose a standard power_supply node.
+
 	paths, _ := filepath.Glob("/sys/class/power_supply/*/capacity")
 	for _, p := range paths {
 		dir := filepath.Dir(p)
@@ -179,15 +174,12 @@ func (s *sysInfo) readBattery() {
 		}
 	}
 
-	// Otherwise ask powerd.
 	if n, err := strconv.Atoi(lipcGet("com.lab126.powerd", "battLevel")); err == nil {
 		s.Battery = n
 		s.Charging = lipcGet("com.lab126.powerd", "isCharging") == "1"
 	}
 }
 
-// lipcGet reads a property from one of Amazon's services. Gives up after a
-// couple of seconds so a wedged daemon can't hang the page.
 func lipcGet(service, prop string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -198,7 +190,6 @@ func lipcGet(service, prop string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// wifiIP returns the first IPv4 address on an up, non-loopback interface.
 func wifiIP() string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -217,9 +208,6 @@ func wifiIP() string {
 	}
 	return ""
 }
-
-// ---------------------------------------------------------------------------
-// Formatting
 
 func humanBytes(n uint64) string {
 	const (
@@ -257,7 +245,6 @@ func orUnknown(s string) string {
 	return s
 }
 
-// specs is the "Device specifications" table, in display order.
 func (s *sysInfo) specs() [][2]string {
 	cpu := orUnknown(s.CPU)
 	cores := "Unknown"
@@ -286,15 +273,4 @@ func (s *sysInfo) specs() [][2]string {
 		{"IP address", ip},
 		{"Uptime", humanDuration(s.Uptime)},
 	}
-}
-
-// print writes everything to stdout, for checking over SSH with -dump.
-func (s *sysInfo) print() {
-	for _, kv := range s.specs() {
-		fmt.Printf("%-12s %s\n", kv[0], kv[1])
-	}
-	for _, d := range s.Drives {
-		fmt.Printf("%-12s %s free of %s (%s)\n", d.Name, humanBytes(d.Free), humanBytes(d.Total), d.Path)
-	}
-	fmt.Printf("%-12s %d%% charging=%v\n", "Battery", s.Battery, s.Charging)
 }

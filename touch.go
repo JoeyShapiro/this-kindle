@@ -1,7 +1,5 @@
 package main
 
-// Touch input (evdev).
-
 import (
 	"fmt"
 	"os"
@@ -21,7 +19,7 @@ const (
 	btnTouch       = 0x14a
 )
 
-// struct input_event on 32-bit ARM: timeval (2 x 32-bit) + type + code + value.
+// struct input_event layout on 32-bit ARM
 type inputEvent struct {
 	Sec, Usec uint32
 	Type      uint16
@@ -42,13 +40,11 @@ func hasBit(bits []byte, n int) bool {
 }
 
 func absRange(fd uintptr, code int) (min, max int32) {
-	var info [6]int32 // value, minimum, maximum, fuzz, flat, resolution
+	var info [6]int32
 	ioctlPtr(fd, ioc(iocRead, 'E', 0x40+uintptr(code), 24), unsafe.Pointer(&info[0]))
 	return info[1], info[2]
 }
 
-// findTouchscreen picks the first /dev/input/event* that reports absolute
-// X/Y positions (multitouch preferred).
 func findTouchscreen() (*touchscreen, error) {
 	paths, _ := filepath.Glob("/dev/input/event*")
 	for _, p := range paths {
@@ -56,7 +52,7 @@ func findTouchscreen() (*touchscreen, error) {
 		if err != nil {
 			continue
 		}
-		var bits [8]byte // covers ABS codes 0x00..0x3f
+		var bits [8]byte
 		if err := ioctlPtr(f.Fd(), ioc(iocRead, 'E', 0x20+evAbs, 8), unsafe.Pointer(&bits[0])); err != nil {
 			f.Close()
 			continue
@@ -90,8 +86,6 @@ func cString(b []byte) string {
 	return string(b)
 }
 
-// grab makes this process the only reader of the touchscreen, so taps don't
-// also reach Amazon's UI. The kernel releases it automatically if we die.
 func (ts *touchscreen) grab(on bool) error {
 	v := uintptr(0)
 	if on {
@@ -100,7 +94,6 @@ func (ts *touchscreen) grab(on bool) error {
 	return ioctlVal(ts.file.Fd(), ioc(iocWrite, 'E', 0x90, 4), v)
 }
 
-// scale maps a raw touch coordinate to screen pixels.
 func scale(v, min, max int32, size int) int {
 	if max <= min {
 		return int(v)

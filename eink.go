@@ -1,7 +1,5 @@
 package main
 
-// E-ink refresh (via the fbink CLI for now).
-
 import (
 	"fmt"
 	"os"
@@ -26,8 +24,6 @@ func findFBInk() string {
 	return ""
 }
 
-// refresh pushes the framebuffer contents to the panel. flash=true does a
-// full black/white flash, which clears ghosting but is slower.
 func refresh(fbink string, flash bool) {
 	if fbink == "" {
 		fmt.Println("warning: fbink not found; pixels are in the framebuffer but the panel won't update")
@@ -35,7 +31,7 @@ func refresh(fbink string, flash bool) {
 	}
 	arg := "-s"
 	if flash {
-		arg = "-fs" // -s must come last when grouping flags
+		arg = "-fs"
 	}
 	if out, err := exec.Command(fbink, arg).CombinedOutput(); err != nil {
 		fmt.Printf("fbink %s failed: %v\n%s", arg, err, out)

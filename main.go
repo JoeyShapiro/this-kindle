@@ -4,8 +4,8 @@
 //
 // Build:  just build   (CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build)
 //
-// Files: main.go (framebuffer, e-ink refresh, touch), text.go (glyph atlas),
-// sysinfo.go (collecting the facts), ui.go (page layout).
+// Files: main.go (framebuffer, e-ink refresh, touch), text.go (TrueType
+// text), sysinfo.go (collecting the facts), ui.go (page layout).
 //
 // How it works:
 //  1. Open /dev/fb0, ask the kernel for the screen size and memory layout
@@ -76,6 +76,7 @@ type framebuffer struct {
 	bpp    int // bits per pixel (usually 8 on Kindles: 1 byte = 1 gray pixel)
 	stride int // bytes per row; often more than w*bpp/8 because rows are padded
 	yoff   int // which row the visible screen starts at inside the buffer
+	wMM    int // physical width in mm, if the driver reports it (else 0)
 }
 
 func openFramebuffer(path string) (*framebuffer, error) {
@@ -85,7 +86,7 @@ func openFramebuffer(path string) (*framebuffer, error) {
 	}
 
 	// struct fb_var_screeninfo is 40 uint32s. Fields we use:
-	// [0] xres  [1] yres  [5] yoffset  [6] bits_per_pixel
+	// [0] xres  [1] yres  [5] yoffset  [6] bits_per_pixel  [23] width (mm)
 	var v [40]uint32
 	if err := ioctlPtr(f.Fd(), fbioGetVScreenInfo, unsafe.Pointer(&v[0])); err != nil {
 		f.Close()
@@ -114,7 +115,23 @@ func openFramebuffer(path string) (*framebuffer, error) {
 		file: f, mem: mem,
 		w: int(v[0]), h: int(v[1]), yoff: int(v[5]),
 		bpp: int(v[6]), stride: int(lineLen),
+		wMM: int(int32(v[23])), // -1 means unknown
 	}, nil
+}
+
+// dpi works out pixels per inch from the reported physical width. Many
+// drivers leave that blank, so fall back to a guess from the resolution:
+// every Kindle 1000+ pixels wide is 300 ppi, older/basic ones are ~167.
+func (fb *framebuffer) dpi() float64 {
+	if fb.wMM > 0 {
+		if d := float64(fb.w) * 25.4 / float64(fb.wMM); d >= 100 && d <= 400 {
+			return d
+		}
+	}
+	if fb.w >= 1000 {
+		return 300
+	}
+	return 167
 }
 
 func (fb *framebuffer) close() {
@@ -343,18 +360,10 @@ func scale(v, min, max int32, size int) int {
 
 // ---------------------------------------------------------------------------
 
-// defaultFontPath is font.pgm next to the executable.
-func defaultFontPath() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "font.pgm"
-	}
-	return filepath.Join(filepath.Dir(exe), "font.pgm")
-}
-
 func main() {
 	timeout := flag.Duration("timeout", 5*time.Minute, "exit automatically after this long (safety net)")
-	fontPath := flag.String("font", defaultFontPath(), "glyph atlas (see text.go for the format)")
+	fontDir := flag.String("fonts", "/usr/java/lib/fonts", "folder with the Kindle's .ttf fonts")
+	dpiFlag := flag.Float64("dpi", 0, "override the panel's pixels per inch (0 = detect)")
 	dump := flag.Bool("dump", false, "print system info to stdout and exit, without touching the screen")
 	flag.Parse()
 
@@ -369,19 +378,24 @@ func main() {
 		os.Exit(1)
 	}
 	defer fb.close()
-	fmt.Printf("screen %dx%d, %d bpp, stride %d bytes, yoffset %d\n",
-		fb.w, fb.h, fb.bpp, fb.stride, fb.yoff)
-
-	font, err := loadAtlasPGM(*fontPath)
-	if err != nil {
-		fmt.Println("font:", err, "- using placeholder boxes")
-		font = placeholderAtlas(8, 16)
+	dpi := fb.dpi()
+	if *dpiFlag > 0 {
+		dpi = *dpiFlag
 	}
+	fmt.Printf("screen %dx%d, %d bpp, stride %d bytes, yoffset %d, %.0f dpi\n",
+		fb.w, fb.h, fb.bpp, fb.stride, fb.yoff, dpi)
+
+	tf, err := findTypeface(*fontDir)
+	if err != nil {
+		fmt.Println("fonts:", err)
+		os.Exit(1)
+	}
+	st := newStyles(tf, dpi)
 
 	fbink := findFBInk()
 	fmt.Println("fbink:", fbink)
 
-	closeBtn := drawPage(fb, font, gatherSysInfo())
+	closeBtn := drawPage(fb, st, gatherSysInfo())
 	refresh(fbink, true)
 
 	ts, err := findTouchscreen()
@@ -438,7 +452,7 @@ func main() {
 		}
 
 		// Anything else: re-read the numbers and redraw.
-		closeBtn = drawPage(fb, font, gatherSysInfo())
+		closeBtn = drawPage(fb, st, gatherSysInfo())
 		refresh(fbink, false)
 	}
 }

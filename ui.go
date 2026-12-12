@@ -19,14 +19,32 @@ package main
 //
 //          Tap X to close, anywhere else to refresh
 
-import "fmt"
+import (
+	"fmt"
+
+	"golang.org/x/image/font"
+)
 
 const (
 	black    = 0x00
 	darkGray = 0x55
-	gray     = 0xAA
+	gray     = 0x88
 	white    = 0xFF
 )
+
+// styles are the faces the page uses, sized in points for the panel's DPI.
+type styles struct {
+	title, heading, body, hint font.Face
+}
+
+func newStyles(t *typeface, dpi float64) *styles {
+	return &styles{
+		title:   newFace(t.bold, 16, dpi),
+		heading: newFace(t.bold, 9, dpi),
+		body:    newFace(t.regular, 8, dpi),
+		hint:    newFace(t.regular, 7, dpi),
+	}
+}
 
 type rect struct{ x, y, w, h int }
 
@@ -35,23 +53,16 @@ func (r rect) contains(x, y, slop int) bool {
 	return x >= r.x-slop && x < r.x+r.w+slop && y >= r.y-slop && y < r.y+r.h+slop
 }
 
-// bodyScale picks an integer zoom so a line of body text holds about 50
-// characters, whatever the atlas cell size and screen resolution.
-func bodyScale(fb *framebuffer, a *atlas) int {
-	return max(1, fb.w/(50*a.cellW))
-}
-
 // drawPage paints the whole screen and returns where the close button is.
-func drawPage(fb *framebuffer, a *atlas, info *sysInfo) rect {
+func drawPage(fb *framebuffer, st *styles, info *sysInfo) rect {
 	fb.fillRect(0, 0, fb.w, fb.h, white)
 
-	s := bodyScale(fb, a)
-	cw, ch := a.cellW*s, a.cellH*s
-	lineH := ch * 5 / 4
+	lineH := lineHeight(st.body)
+	gap := lineH / 2
 	margin := fb.w / 20
-	indent := cw * 2
-	left := margin + indent
-	contentW := fb.w - margin - left
+	left := margin + lineH // indent under section headings
+	right := fb.w - margin
+	contentW := right - left
 
 	// Header: title on the left, close button on the right.
 	size := fb.w / 10
@@ -60,27 +71,25 @@ func drawPage(fb *framebuffer, a *atlas, info *sysInfo) rect {
 	pad := size / 5
 	fb.drawX(closeBtn.x+pad, closeBtn.y+pad, size-2*pad, size/12+1, black)
 
-	ts := s * 2
-	if a.cellH*ts > size { // keep the title no taller than the button
-		ts = max(1, size/a.cellH)
-	}
-	fb.drawTextBold(a, margin, closeBtn.y+(size-a.cellH*ts)/2, "This Kindle", ts, black)
+	titleH := lineHeight(st.title)
+	fb.drawText(st.title, margin, closeBtn.y+(size-titleH)/2, "This Kindle", black)
 
 	y := closeBtn.y + size + margin/2
-	fb.fillRect(margin, y, fb.w-2*margin, 2, black)
+	fb.fillRect(margin, y, right-margin, 2, black)
 	y += lineH
 
 	// Devices and drives: one usage bar per filesystem, plus the battery.
-	fb.drawTextBold(a, margin, y, "Devices and drives", s, black)
-	y += lineH + ch/2
+	fb.drawText(st.heading, margin, y, "Devices and drives", black)
+	y += lineHeight(st.heading) + gap/2
 
+	barH := lineH * 2 / 3
 	bar := func(name string, frac float64, caption string, warn bool) {
-		fb.drawText(a, left, y, name, s, black)
+		fb.drawText(st.body, left, y, name, black)
 		y += lineH
-		fb.drawMeter(left, y, contentW, ch, frac, warn)
-		y += ch + ch/3
-		fb.drawText(a, left, y, caption, s, darkGray)
-		y += lineH + ch/2
+		fb.drawMeter(left, y, contentW, barH, frac, warn)
+		y += barH + gap/2
+		fb.drawText(st.body, left, y, caption, darkGray)
+		y += lineH + gap
 	}
 
 	for _, d := range info.Drives {
@@ -96,24 +105,29 @@ func drawPage(fb *framebuffer, a *atlas, info *sysInfo) rect {
 		}
 		bar("Battery", float64(info.Battery)/100, caption, info.Battery <= 10)
 	}
-	y += ch / 2
+	y += gap
 
-	// Device specifications: two-column key/value table.
-	fb.drawTextBold(a, margin, y, "Device specifications", s, black)
-	y += lineH + ch/2
+	// Device specifications: two-column table. The value column starts just
+	// past the widest key.
+	fb.drawText(st.heading, margin, y, "Device specifications", black)
+	y += lineHeight(st.heading) + gap/2
 
-	const keyCols = 13
-	valueX := left + keyCols*cw
-	valueCols := (fb.w - margin - valueX) / cw
-	for _, kv := range info.specs() {
-		fb.drawText(a, left, y, kv[0], s, darkGray)
-		fb.drawText(a, valueX, y, clip(kv[1], valueCols), s, black)
+	specs := info.specs()
+	keyW := 0
+	for _, kv := range specs {
+		keyW = max(keyW, textWidth(st.body, kv[0]))
+	}
+	valueX := left + keyW + lineH
+	for _, kv := range specs {
+		fb.drawText(st.body, left, y, kv[0], darkGray)
+		fb.drawText(st.body, valueX, y, clipToWidth(st.body, kv[1], right-valueX), black)
 		y += lineH
 	}
 
 	// Footer hint, centered at the bottom.
 	hint := "Tap X to close, anywhere else to refresh"
-	fb.drawText(a, (fb.w-a.textWidth(hint, s))/2, fb.h-margin-ch, hint, s, gray)
+	hintH := lineHeight(st.hint)
+	fb.drawText(st.hint, (fb.w-textWidth(st.hint, hint))/2, fb.h-margin-hintH, hint, gray)
 
 	return closeBtn
 }

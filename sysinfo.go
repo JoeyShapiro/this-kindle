@@ -52,6 +52,7 @@ func gatherSysInfo() *sysInfo {
 	if s.Firmware == "" {
 		s.Firmware = firstLine("/etc/version.txt")
 	}
+	s.Firmware, _, _ = strings.Cut(s.Firmware, " on ") // drop the build date
 	s.Serial = firstLine("/proc/usid")
 	s.Hostname, _ = os.Hostname()
 	s.Kernel = firstLine("/proc/sys/kernel/osrelease")

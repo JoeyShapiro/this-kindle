@@ -1,7 +1,11 @@
-// xtest: draws a close button ("X") in the top-right corner of a Kindle's
-// screen and exits when you tap it.
+// this_kindle: a "This PC"-style system info page for a jailbroken Kindle.
+// Shows storage, battery, and device specs; tap X to exit, anywhere else to
+// refresh.
 //
-// Build:  CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o xtest .
+// Build:  just build   (CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build)
+//
+// Files: main.go (framebuffer, e-ink refresh, touch), text.go (glyph atlas),
+// sysinfo.go (collecting the facts), ui.go (page layout).
 //
 // How it works:
 //  1. Open /dev/fb0, ask the kernel for the screen size and memory layout
@@ -142,6 +146,31 @@ func (fb *framebuffer) set(x, y int, gray byte) {
 			fb.mem[p], fb.mem[p+1], fb.mem[p+2], fb.mem[p+3] = gray, gray, gray, 0xFF
 		}
 	}
+}
+
+// get reads one pixel back as gray, so antialiased text can blend with
+// whatever is underneath. Off-screen reads as white.
+func (fb *framebuffer) get(x, y int) byte {
+	if x < 0 || y < 0 || x >= fb.w || y >= fb.h {
+		return 0xFF
+	}
+	row := (y + fb.yoff) * fb.stride
+	switch fb.bpp {
+	case 8:
+		if p := row + x; p < len(fb.mem) {
+			return fb.mem[p]
+		}
+	case 16: // green channel has the most bits
+		if p := row + x*2; p+1 < len(fb.mem) {
+			c := binary.LittleEndian.Uint16(fb.mem[p:])
+			return byte((c>>5)&0x3F) << 2
+		}
+	case 32:
+		if p := row + x*4; p < len(fb.mem) {
+			return fb.mem[p]
+		}
+	}
+	return 0xFF
 }
 
 func (fb *framebuffer) fillRect(x0, y0, w, h int, gray byte) {
@@ -314,9 +343,25 @@ func scale(v, min, max int32, size int) int {
 
 // ---------------------------------------------------------------------------
 
+// defaultFontPath is font.pgm next to the executable.
+func defaultFontPath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "font.pgm"
+	}
+	return filepath.Join(filepath.Dir(exe), "font.pgm")
+}
+
 func main() {
-	timeout := flag.Duration("timeout", 60*time.Second, "exit automatically after this long (safety net)")
+	timeout := flag.Duration("timeout", 5*time.Minute, "exit automatically after this long (safety net)")
+	fontPath := flag.String("font", defaultFontPath(), "glyph atlas (see text.go for the format)")
+	dump := flag.Bool("dump", false, "print system info to stdout and exit, without touching the screen")
 	flag.Parse()
+
+	if *dump {
+		gatherSysInfo().print()
+		return
+	}
 
 	fb, err := openFramebuffer("/dev/fb0")
 	if err != nil {
@@ -327,19 +372,16 @@ func main() {
 	fmt.Printf("screen %dx%d, %d bpp, stride %d bytes, yoffset %d\n",
 		fb.w, fb.h, fb.bpp, fb.stride, fb.yoff)
 
+	font, err := loadAtlasPGM(*fontPath)
+	if err != nil {
+		fmt.Println("font:", err, "- using placeholder boxes")
+		font = placeholderAtlas(8, 16)
+	}
+
 	fbink := findFBInk()
 	fmt.Println("fbink:", fbink)
 
-	// Close button geometry: a square in the top-right corner.
-	size := fb.w / 10
-	margin := size / 4
-	bx, by := fb.w-size-margin, margin
-
-	// Draw: white screen, outlined box, X inside it.
-	fb.fillRect(0, 0, fb.w, fb.h, 0xFF)
-	fb.strokeRect(bx, by, size, size, 4, 0x00)
-	pad := size / 5
-	fb.drawX(bx+pad, by+pad, size-2*pad, size/12+1, 0x00)
+	closeBtn := drawPage(fb, font, gatherSysInfo())
 	refresh(fbink, true)
 
 	ts, err := findTouchscreen()
@@ -388,12 +430,15 @@ func main() {
 		fmt.Printf("tap raw=(%d,%d) screen=(%d,%d)\n", rawX, rawY, x, y)
 
 		// Generous hit area: fingers are imprecise.
-		slop := size / 3
-		if x >= bx-slop && x < bx+size+slop && y >= by-slop && y < by+size+slop {
+		if closeBtn.contains(x, y, closeBtn.w/3) {
 			fmt.Println("close tapped")
 			fb.fillRect(0, 0, fb.w, fb.h, 0xFF)
 			refresh(fbink, true)
 			return
 		}
+
+		// Anything else: re-read the numbers and redraw.
+		closeBtn = drawPage(fb, font, gatherSysInfo())
+		refresh(fbink, false)
 	}
 }

@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "this-kindle",
+  "name": "This Kindle",
+  "author": "JoeyShapiro",
+  "description": "Shows your Kindle's system info (CPU, RAM, storage) in a native e-ink UI.",
+  "version": [
+    0,
+    1,
+    0
+  ],
+  "dependencies": [],
+  "supported_platforms": [
+    "kindle5",
+    "kindlepw2",
+    "kindlehf"
+  ]
+}

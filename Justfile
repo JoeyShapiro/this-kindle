@@ -14,4 +14,5 @@ pack: build
 
 # Copy the .kpkg to the Kindle's user storage, then install it with KPM
 deploy: pack
-	scp {{kpkg}} {{kindle}}:/mnt/us/
+	scp {{kpkg}} {{kindle}}:/mnt/us/this-kindle.kpkg
+	ssh {{kindle}} /var/local/kmc/bin/kpm -y install file:///mnt/us/this-kindle.kpkg

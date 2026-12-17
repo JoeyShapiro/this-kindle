@@ -90,7 +90,19 @@ and it really went to work. it looks nice. it uses the system fonts. and its sti
 
 {walk through it a bit}
 
+to run it i am using jobman and ssh to ssh my file over and run it. i just need to run the program. or the shell script for the setup.
+
+but how do i pack it. kpm isnt clear on this. they only say how to install a public package
+so i read the source code and found out how to install a local package.
+
+i packaged it, like the python script does, and uploaded it. then ran it, and again, tada. it just works.
+
+they really need better docks
 
 
 
 now what. well. i have plan for game. now that i know the basics. nothing complex. just something silly and simple. i cant get money off it. 
+
+i have some plans. but i think this is enough for now. so maybe keep an eye out for how i make the game.
+
+for that one, i will focus more on the code. rather than the rough process.
